@@ -1,0 +1,28 @@
+[project]
+name = "synapse-mcp"
+version = "0.1.0"
+description = "A local-first MCP memory server whose recall works like human memory: reinforced by use, fading with disuse."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Synapse-MCP Contributors" }]
+keywords = ["mcp", "model-context-protocol", "claude", "ai-agents", "memory", "sqlite"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development :: Libraries",
+]
+dependencies = []
+
+[project.scripts]
+synapse-mcp = "synapse_mcp.server:main"
+synapse-cli = "synapse_mcp.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["synapse_mcp*"]
