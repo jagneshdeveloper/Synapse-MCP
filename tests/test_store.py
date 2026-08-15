@@ -42,6 +42,13 @@ class MemoryStoreTests(unittest.TestCase):
         results = self.store.recall("deploy actions", limit=5)
         self.assertTrue(any("GitHub Actions" in m.content for m in results))
 
+    def test_recall_matches_inflected_forms_via_prefix(self):
+        # "deploy" (query) vs "Deploys" (stored): FTS5's default tokenizer
+        # does not stem, so this only works because recall() queries prefixes.
+        self.store.remember("Deploys ship every Thursday via GitHub Actions.", tags=["process"])
+        results = self.store.recall("when do we deploy", limit=5)
+        self.assertTrue(any("Deploys ship" in m.content for m in results))
+
     def test_recall_reinforces_access_count(self):
         mem = self.store.remember("Rate limit is 100 req/min on the billing API.", tags=["api"])
         self.assertEqual(mem.access_count, 0)

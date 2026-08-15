@@ -262,9 +262,20 @@ class MemoryStore:
 
 
 def _fts_query(raw: str) -> str:
-    """Turn free text into a permissive FTS5 query (OR across terms, quoted)."""
+    """Turn free text into a permissive FTS5 query: OR across terms, each as
+    a prefix match. Plain exact-token matching would miss "deploy" against
+    a stored "Deploys" -- FTS5's default tokenizer doesn't stem -- so every
+    term is queried as `term*` instead of `"term"`.
+    """
     terms = [t for t in raw.strip().split() if t]
     if not terms:
         return '""'
-    escaped = [f'"{t.replace(chr(34), "")}"' for t in terms]
-    return " OR ".join(escaped)
+    cleaned = []
+    for t in terms:
+        # Strip anything that isn't alnum/underscore: FTS5 treats characters
+        # like " ' ( ) * as query syntax, and a stray one here would either
+        # break the query or silently change what it matches.
+        safe = "".join(ch for ch in t if ch.isalnum() or ch == "_")
+        if safe:
+            cleaned.append(f"{safe}*")
+    return " OR ".join(cleaned) if cleaned else '""'
