@@ -49,6 +49,19 @@ class MemoryStoreTests(unittest.TestCase):
         results = self.store.recall("when do we deploy", limit=5)
         self.assertTrue(any("Deploys ship" in m.content for m in results))
 
+    def test_recall_matches_reverse_inflection_via_stemming(self):
+        # Prefix matching alone only helps when the query is a prefix of the
+        # stored word. "rotation" -> "rotate" is the opposite direction, and
+        # needs the query itself stemmed down to a shared root.
+        self.store.remember("Staging creds rotate every Monday.", tags=["secrets"])
+        results = self.store.recall("credential rotation", limit=5)
+        self.assertTrue(any("creds rotate" in m.content for m in results))
+
+    def test_recall_matches_curated_abbreviation(self):
+        self.store.remember("Prod DB lives in us-east-1.", tags=["infra"])
+        results = self.store.recall("database location", limit=5)
+        self.assertTrue(any("Prod DB" in m.content for m in results))
+
     def test_recall_reinforces_access_count(self):
         mem = self.store.remember("Rate limit is 100 req/min on the billing API.", tags=["api"])
         self.assertEqual(mem.access_count, 0)

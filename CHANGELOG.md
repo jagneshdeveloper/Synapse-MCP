@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `matching.py`: lightweight suffix-stripping stemmer + curated synonym/abbreviation
+  table, blended into `recall()`'s FTS5 query. Closes the two gaps called out
+  in 0.1.0's Known Limitations ("database" now finds "DB", "rotation" now
+  finds "rotate"). Does not add real semantic/embedding-based search --
+  see README's "Matching: what it can and can't find".
+
 ## 0.1.0
 
 Initial release.

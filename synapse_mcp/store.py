@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from .matching import expand_query_terms
+
 DEFAULT_DECAY_TAU_DAYS = 7.0
 DEFAULT_DB_PATH = Path.home() / ".synapse-mcp" / "memory.db"
 
@@ -262,16 +264,16 @@ class MemoryStore:
 
 
 def _fts_query(raw: str) -> str:
-    """Turn free text into a permissive FTS5 query: OR across terms, each as
-    a prefix match. Plain exact-token matching would miss "deploy" against
-    a stored "Deploys" -- FTS5's default tokenizer doesn't stem -- so every
-    term is queried as `term*` instead of `"term"`.
+    """Turn free text into a permissive FTS5 query: OR across an expanded
+    term set (original words, stems, and curated synonyms/abbreviations --
+    see matching.py), each queried as a prefix match.
     """
-    terms = [t for t in raw.strip().split() if t]
-    if not terms:
+    raw_terms = [t for t in raw.strip().split() if t]
+    if not raw_terms:
         return '""'
+    expanded = expand_query_terms(raw_terms)
     cleaned = []
-    for t in terms:
+    for t in expanded:
         # Strip anything that isn't alnum/underscore: FTS5 treats characters
         # like " ' ( ) * as query syntax, and a stray one here would either
         # break the query or silently change what it matches.

@@ -86,18 +86,20 @@ transcript showing decay and reinforcement in action.
 
 ```
 synapse_mcp/
-  store.py   # SQLite + FTS5 storage, retention scoring, decay/consolidation
-  tools.py   # MCP tool schemas + handlers (transport-independent, unit tested directly)
-  server.py  # MCP stdio JSON-RPC transport (initialize / tools/list / tools/call)
-  cli.py     # Standalone CLI over the same store, for use without an MCP client
+  store.py     # SQLite + FTS5 storage, retention scoring, decay/consolidation
+  matching.py  # query widening: stemming + curated synonym/abbreviation expansion
+  tools.py     # MCP tool schemas + handlers (transport-independent, unit tested directly)
+  server.py    # MCP stdio JSON-RPC transport (initialize / tools/list / tools/call)
+  cli.py       # Standalone CLI over the same store, for use without an MCP client
 tests/
-  test_store.py   # retention math, decay, reinforcement, consolidation
-  test_tools.py   # tool dispatch layer
-  test_server.py  # end-to-end: spawns the real server subprocess, speaks
-                   # actual JSON-RPC over stdio to it
+  test_store.py    # retention math, decay, reinforcement, consolidation
+  test_matching.py # stemmer + synonym expansion
+  test_tools.py    # tool dispatch layer
+  test_server.py   # end-to-end: spawns the real server subprocess, speaks
+                    # actual JSON-RPC over stdio to it
 ```
 
-23 tests, zero runtime dependencies, `python -m unittest discover -s tests`.
+37 tests, zero runtime dependencies, `python -m unittest discover -s tests`.
 
 The end-to-end server test caught two real bugs during development that the
 unit tests alone didn't: `for line in sys.stdin` read-ahead buffering caused
@@ -106,15 +108,35 @@ explicit `readline()` loop), and the tokenizer's lack of stemming meant
 `recall("deploy")` missed a memory containing "Deploys" (fixed by querying
 FTS5 prefixes instead of exact tokens).
 
+## Matching: what it can and can't find
+
+`recall` combines three signals so a query doesn't have to hit an exact
+stored word: FTS5 prefix search, a lightweight suffix-stripping stemmer, and
+a small curated synonym/abbreviation table (see
+[`synapse_mcp/matching.py`](synapse_mcp/matching.py)). Concretely:
+
+- **"deploy" finds "Deploys"** -- prefix matching, the query is a prefix of the stored word.
+- **"rotation" finds "rotate"** -- the reverse case, closed by stemming the query down to a shared root.
+- **"database" finds "DB", "credentials" finds "creds"** -- these aren't
+  spelling variants of each other, so neither prefix matching nor stemming
+  can bridge them. Closed instead by a short, explicit synonym list that
+  ships with the project and is meant to be extended, not a claim of
+  general semantic understanding.
+
+What it still won't do: connect two words that are related in *meaning*
+but share no stem and aren't in the synonym table -- "budget" won't find
+"spending", "outage" won't find "downtime". Closing that gap for real needs
+embedding-based similarity, which needs a model, which breaks the
+zero-dependency/fully-offline property this project is built around. If you
+want that tradeoff, the natural next step is an optional embeddings backend
+behind the same `recall` interface.
+
 ## Known limitations
 
-- Matching is prefix-based, not true stemming or semantic search: `recall`
-  will find "Deploys" from a query for "deploy", but it won't connect
-  "credentials" to "creds" or "database" to "DB". A real embedding-based
-  similarity layer is the natural next step; it's left out for now to keep
-  the project at zero dependencies and fully offline.
 - Single-writer SQLite: fine for one user's memory bank, not built for
   concurrent multi-client access.
+- The synonym table is a fixed, curated list, not general synonym
+  understanding -- see above.
 
 ## License
 
