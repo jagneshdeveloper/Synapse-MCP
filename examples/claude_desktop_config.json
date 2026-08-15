@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "synapse": {
+      "command": "python3",
+      "args": ["-m", "synapse_mcp.server"],
+      "env": {}
+    }
+  }
+}
