@@ -5,8 +5,10 @@ works more like a brain than a database: **remembering something reinforces
 it, and not using it lets it fade.**
 
 Give Claude (or any MCP-compatible client) persistent memory across
-sessions -- without a vector DB, an API key, or a single network call. Every
-byte lives in one SQLite file on your machine.
+sessions -- without an API key or a single network call. Ranking blends
+full-text search, TF-IDF cosine similarity, and that retention/decay model.
+The only dependency is `numpy`; there's no model to download and everything
+runs fully offline. Every byte lives in one SQLite file on your machine.
 
 ```
 $ synapse-cli remember "Deploys ship every Thursday via GitHub Actions." --tags process
@@ -38,12 +40,13 @@ strength  = 1 + access_count * importance
 
 ## Install
 
-No dependencies to install -- it's stdlib-only. Clone it and point your MCP
-client at it directly:
+One dependency (`numpy`, for the TF-IDF ranking layer). Clone it, install it,
+point your MCP client at it:
 
 ```bash
 git clone <this-repo>
 cd synapse-mcp
+pip install -e .
 ```
 
 **Claude Desktop / Claude Code** -- add to your MCP config
@@ -88,18 +91,20 @@ transcript showing decay and reinforcement in action.
 synapse_mcp/
   store.py     # SQLite + FTS5 storage, retention scoring, decay/consolidation
   matching.py  # query widening: stemming + curated synonym/abbreviation expansion
+  semantic.py  # TF-IDF cosine similarity ranking layer (the numpy dependency)
   tools.py     # MCP tool schemas + handlers (transport-independent, unit tested directly)
   server.py    # MCP stdio JSON-RPC transport (initialize / tools/list / tools/call)
   cli.py       # Standalone CLI over the same store, for use without an MCP client
 tests/
-  test_store.py    # retention math, decay, reinforcement, consolidation
+  test_store.py    # retention math, decay, reinforcement, consolidation, blended ranking
   test_matching.py # stemmer + synonym expansion
+  test_semantic.py # TF-IDF similarity math
   test_tools.py    # tool dispatch layer
   test_server.py   # end-to-end: spawns the real server subprocess, speaks
                     # actual JSON-RPC over stdio to it
 ```
 
-37 tests, zero runtime dependencies, `python -m unittest discover -s tests`.
+44 tests, one runtime dependency (`numpy`), `python -m unittest discover -s tests`.
 
 The end-to-end server test caught two real bugs during development that the
 unit tests alone didn't: `for line in sys.stdin` read-ahead buffering caused
@@ -110,26 +115,36 @@ FTS5 prefixes instead of exact tokens).
 
 ## Matching: what it can and can't find
 
-`recall` combines three signals so a query doesn't have to hit an exact
-stored word: FTS5 prefix search, a lightweight suffix-stripping stemmer, and
-a small curated synonym/abbreviation table (see
-[`synapse_mcp/matching.py`](synapse_mcp/matching.py)). Concretely:
+`recall` blends four things so a query doesn't have to hit an exact stored
+word or rank purely on how many words happen to overlap:
 
-- **"deploy" finds "Deploys"** -- prefix matching, the query is a prefix of the stored word.
-- **"rotation" finds "rotate"** -- the reverse case, closed by stemming the query down to a shared root.
-- **"database" finds "DB", "credentials" finds "creds"** -- these aren't
-  spelling variants of each other, so neither prefix matching nor stemming
-  can bridge them. Closed instead by a short, explicit synonym list that
-  ships with the project and is meant to be extended, not a claim of
-  general semantic understanding.
+- **FTS5 prefix search** -- "deploy" finds "Deploys" (the query is a prefix of the stored word).
+- **A lightweight suffix-stripping stemmer** -- "rotation" finds "rotate", the
+  reverse direction prefix matching can't handle, closed by stemming the
+  query down to a shared root.
+- **A small curated synonym/abbreviation table** -- "database" finds "DB",
+  "credentials" finds "creds". These aren't spelling variants of each other,
+  so neither prefix matching nor stemming bridges them; a short, explicit,
+  extendable list does (see [`synapse_mcp/matching.py`](synapse_mcp/matching.py)).
+- **TF-IDF cosine similarity** -- ranks candidates by how *distinctive* their
+  shared vocabulary is, not just how many words overlap. A memory sharing
+  "kubernetes" with your query outranks one that only shares "strategy",
+  because "strategy" is common across the corpus and "kubernetes" isn't (see
+  [`synapse_mcp/semantic.py`](synapse_mcp/semantic.py)). This is the one new
+  dependency (`numpy`) -- real vector math, no model weights, nothing to
+  download.
 
-What it still won't do: connect two words that are related in *meaning*
-but share no stem and aren't in the synonym table -- "budget" won't find
-"spending", "outage" won't find "downtime". Closing that gap for real needs
-embedding-based similarity, which needs a model, which breaks the
-zero-dependency/fully-offline property this project is built around. If you
-want that tradeoff, the natural next step is an optional embeddings backend
-behind the same `recall` interface.
+What it still won't do: connect two words that are related in *meaning* but
+share no stem, aren't in the synonym table, and never co-occur in your notes
+-- "budget" won't find "spending", "outage" won't find "downtime". TF-IDF
+still needs literal (post-stemming/synonym) vocabulary overlap; cosine
+similarity between two documents with zero shared words is exactly zero, no
+matter how related the concepts are. Closing that gap for real needs a
+trained embeddings model, which needs weights to download, which breaks the
+"runs anywhere, fully offline" property this project is built around --
+deliberately out of scope here, not overlooked. `tfidf_similarities()` in
+`semantic.py` is written narrowly enough that a real embeddings backend
+could replace it later without touching `store.py`'s blending logic.
 
 ## Known limitations
 
@@ -137,6 +152,9 @@ behind the same `recall` interface.
   concurrent multi-client access.
 - The synonym table is a fixed, curated list, not general synonym
   understanding -- see above.
+- `recall` does a full scan of active memories for the TF-IDF pass on every
+  call (recomputed fresh each time, not a persisted index) -- fine at
+  personal-notes scale, not built for a huge shared corpus.
 
 ## License
 

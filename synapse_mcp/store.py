@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Optional
 
 from .matching import expand_query_terms
+from .semantic import tfidf_similarities
 
 DEFAULT_DECAY_TAU_DAYS = 7.0
 DEFAULT_DB_PATH = Path.home() / ".synapse-mcp" / "memory.db"
@@ -165,28 +166,43 @@ class MemoryStore:
 
     def recall(self, query: str, limit: int = 5, include_archived: bool = False,
                reinforce: bool = True) -> list[Memory]:
-        """Full-text search ranked by a blend of text relevance and retention.
+        """Rank candidates by a blend of three signals and return the top `limit`.
+
+        1. FTS5 full-text relevance (via the expanded query -- stems,
+           synonyms, prefixes; see matching.py).
+        2. TF-IDF cosine similarity (see semantic.py) -- weights distinctive
+           terms over common ones, and catches partial multi-term overlap
+           that FTS's OR-matching can under-rank.
+        3. Retention -- see module docstring.
 
         Recalling a memory reinforces it (bumps access_count, resets the decay
         clock) unless reinforce=False, mirroring how retrieval practice
         strengthens human memory rather than just reading it passively.
         """
-        rows = self.conn.execute(
-            "SELECT m.*, bm25(memories_fts) AS rank FROM memories_fts "
+        archived_clause = "" if include_archived else " AND m.archived = 0"
+
+        fts_rows = self.conn.execute(
+            "SELECT m.id, bm25(memories_fts) AS rank FROM memories_fts "
             "JOIN memories m ON m.id = memories_fts.rowid "
-            "WHERE memories_fts MATCH ? ORDER BY rank LIMIT ?",
+            f"WHERE memories_fts MATCH ?{archived_clause} ORDER BY rank LIMIT ?",
             (_fts_query(query), max(limit * 4, limit)),
         ).fetchall()
+        # bm25 in sqlite is "lower (more negative) is better"; fold into 0..1
+        fts_scores = {row["id"]: 1.0 / (1.0 + max(0.0, row["rank"])) for row in fts_rows}
 
+        scan_query = "SELECT id, content FROM memories" + ("" if include_archived else " WHERE archived = 0")
+        documents = [(row["id"], row["content"]) for row in self.conn.execute(scan_query).fetchall()]
+        tfidf_scores = tfidf_similarities(query, documents)
+
+        candidate_ids = set(fts_scores) | set(tfidf_scores)
         now = time.time()
         scored: list[tuple[float, Memory]] = []
-        for row in rows:
-            if not include_archived and row["archived"]:
+        for cid in candidate_ids:
+            mem = self.get(cid)
+            if mem is None:
                 continue
-            mem = _row_to_memory(row, now=now, tau_days=self.tau_days)
-            # bm25 in sqlite is "lower (more negative) is better"; fold into 0..1
-            text_score = 1.0 / (1.0 + max(0.0, row["rank"]))
-            blended = 0.65 * text_score + 0.35 * mem.retention
+            text_relevance = 0.5 * fts_scores.get(cid, 0.0) + 0.5 * tfidf_scores.get(cid, 0.0)
+            blended = 0.65 * text_relevance + 0.35 * mem.retention
             scored.append((blended, mem))
 
         scored.sort(key=lambda pair: pair[0], reverse=True)

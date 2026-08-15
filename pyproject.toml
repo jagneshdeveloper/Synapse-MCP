@@ -14,7 +14,7 @@ classifiers = [
     "Programming Language :: Python :: 3",
     "Topic :: Software Development :: Libraries",
 ]
-dependencies = []
+dependencies = ["numpy>=1.24"]
 
 [project.scripts]
 synapse-mcp = "synapse_mcp.server:main"

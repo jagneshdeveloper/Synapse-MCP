@@ -57,10 +57,24 @@ class MemoryStoreTests(unittest.TestCase):
         results = self.store.recall("credential rotation", limit=5)
         self.assertTrue(any("creds rotate" in m.content for m in results))
 
+
+
     def test_recall_matches_curated_abbreviation(self):
         self.store.remember("Prod DB lives in us-east-1.", tags=["infra"])
         results = self.store.recall("database location", limit=5)
         self.assertTrue(any("Prod DB" in m.content for m in results))
+
+    def test_recall_ranks_distinctive_term_above_common_term_match(self):
+        # All three memories mention "strategy"; only one also mentions the
+        # distinctive term "kubernetes". TF-IDF weighting (see semantic.py)
+        # should push that one to the top even though plain OR-matching
+        # would treat all three as equally relevant on shared-term count.
+        self.store.remember("Kubernetes rollout strategy for the payments service.", tags=["infra"])
+        self.store.remember("Our hiring strategy for next quarter.", tags=["people"])
+        self.store.remember("Marketing strategy review notes.", tags=["marketing"])
+        results = self.store.recall("kubernetes strategy", limit=3)
+        self.assertTrue(results)
+        self.assertIn("Kubernetes rollout", results[0].content)
 
     def test_recall_reinforces_access_count(self):
         mem = self.store.remember("Rate limit is 100 req/min on the billing API.", tags=["api"])
